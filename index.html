@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rooftop Rumble VR</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2b53;font-family:system-ui,sans-serif}
+#ui{position:fixed;left:16px;right:16px;bottom:16px;color:#fff}
+button{font:600 18px system-ui;padding:14px 22px;border:0;border-radius:8px;background:#ffcc33;color:#1d2b53}
+</style></head><body>
+<div id="ui"><p id="msg">Flat screen preview: click or tap to attack. In VR, press A or X for the spawn menu.</p><button id="vr">Enter VR</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const V=()=>new THREE.Vector3();
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x1d2b53);
+const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,60); cam.position.set(0,1.6,.1);
+const ren=new THREE.WebGLRenderer({antialias:true});
+ren.setSize(innerWidth,innerHeight); ren.xr.enabled=true; document.body.appendChild(ren.domElement);
+scene.add(new THREE.HemisphereLight(0xfff2d0,0x333355,1));
+const sun=new THREE.DirectionalLight(0xffffff,.5); sun.position.set(2,4,1); scene.add(sun);
+
+function mesh(geo,color,parent,x=0,y=0,z=0){
+  const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color}));
+  m.position.set(x,y,z); parent.add(m); return m;
+}
+const ball=r=>new THREE.SphereGeometry(r,20,14), box=(x,y,z)=>new THREE.BoxGeometry(x,y,z);
+mesh(box(5,.1,5),0x8a5a44,scene,0,-.05,-.5);
+for(const s of [-1,1]) for(const h of [.6,1]){
+  mesh(box(.04,.04,5),0xffcc33,scene,s*2.5,h,-.5);
+  mesh(box(5,.04,.04),0xffcc33,scene,0,h,-.5+s*2.5);
+}
+for(let i=0;i<40;i++){const a=i/40*Math.PI*2,h=2+Math.random()*7;
+  mesh(box(1.5,h,1.5),0x2f3f75,scene,Math.cos(a)*16,h/2-3,Math.sin(a)*16);}
+
+// opponent
+const opp=new THREE.Group(); opp.position.z=-1; scene.add(opp);
+const body=mesh(new THREE.CylinderGeometry(.24,.17,.65,16),0x3bb58f,opp,0,1.1);
+mesh(box(.36,.25,.22),0x222222,opp,0,.68);
+for(const s of [-1,1]) mesh(box(.13,.6,.14),0xd99a6c,opp,s*.1,.3);
+const head=new THREE.Group(); head.position.y=1.6; opp.add(head);
+const skin=mesh(ball(.14),0xd99a6c,head);
+for(const s of [-1,1]) mesh(ball(.022),0x111111,head,s*.05,.025,.13);
+const fists=[-1,1].map(s=>({s,m:mesh(ball(.095),0x7b4dff,opp,s*.18,1.42,.28)}));
+
+// player gloves
+const gloves=[0,1].map(i=>{
+  const g=ren.xr.getControllerGrip(i), c=ren.xr.getController(i);
+  const m=mesh(ball(.085),0xe8483f,g); scene.add(g,c);
+  const o={c,g,m,item:'Fists',w:null,ammo:0,btn:false,prev:V(),pos:V(),vel:0,cool:0,pad:null};
+  c.addEventListener('connected',e=>o.pad=e.data.gamepad);
+  c.addEventListener('selectstart',()=>trigger(o));
+  return o;
+});
+function buzz(o,p,ms){try{o.pad.hapticActuators[0].pulse(p,ms)}catch(e){}}
+
+// weapons (player only)
+const ITEMS=['Revolver','Shotgun','Knuckles','Knife','Fists'];
+let picked='Fists';
+function makeWeapon(n){
+  const g=new THREE.Group(), steel=0xb8bcc4, wood=0x6b3f22;
+  if(n==='Revolver'){mesh(box(.025,.025,.2),steel,g,0,.02,-.14);mesh(box(.05,.05,.06),0x555a66,g,0,.01,-.03);mesh(box(.035,.11,.045),wood,g,0,-.05,.03);}
+  if(n==='Shotgun'){for(const x of [-.018,.018])mesh(box(.032,.032,.26),0x444a55,g,x,.02,-.17);mesh(box(.07,.05,.1),steel,g,0,0,0);mesh(box(.045,.1,.06),wood,g,0,-.05,.07);}
+  if(n==='Knuckles'){for(let i=0;i<4;i++)mesh(new THREE.TorusGeometry(.022,.008,8,14),0xd4a93a,g,(i-1.5)*.044,0,-.095);}
+  if(n==='Knife'){mesh(box(.012,.035,.2),steel,g,0,0,-.15);mesh(box(.025,.03,.1),0x222222,g);}
+  return g;
+}
+function equip(o,n){
+  if(o.w) o.c.remove(o.w);
+  o.item=picked=n; o.w=n==='Fists'?null:makeWeapon(n); if(o.w) o.c.add(o.w);
+  o.ammo=n==='Revolver'?6:n==='Shotgun'?2:0; o.m.visible=n==='Fists'||n==='Knuckles';
+}
+function label(text){
+  const c=document.createElement('canvas'); c.width=256;c.height=64;
+  const x=c.getContext('2d'); x.fillStyle='#ffcc33';x.fillRect(0,0,256,64);
+  x.fillStyle='#1d2b53';x.font='700 34px system-ui';x.textAlign='center';x.fillText(text,128,44);
+  return new THREE.CanvasTexture(c);
+}
+const menu=new THREE.Group(); menu.visible=false; scene.add(menu);
+ITEMS.forEach((n,i)=>{
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(.32,.08),new THREE.MeshBasicMaterial({map:label(n),depthTest:false}));
+  m.renderOrder=9; m.position.y=(2-i)*.095; m.name=n; menu.add(m);
+  const b=document.createElement('button'); b.textContent=n; b.style.cssText='margin:0 6px 6px 0;font-size:14px;padding:8px 12px';
+  b.onclick=()=>picked=n; document.getElementById('ui').appendChild(b);
+});
+const ray=new THREE.Raycaster();
+function aim(o){
+  o.c.updateMatrixWorld(true); ray.ray.origin.setFromMatrixPosition(o.c.matrixWorld);
+  ray.ray.direction.set(0,0,-1).transformDirection(o.c.matrixWorld);
+}
+function trigger(o){
+  aim(o);
+  if(menu.visible){const h=ray.intersectObjects(menu.children)[0]; if(h){equip(o,h.object.name);menu.visible=false;} return;}
+  if(S.over&&clock.elapsedTime-S.end>1.5) return reset();
+  if(o.item!=='Revolver'&&o.item!=='Shotgun') return;
+  if(o.ammo<=0){draw('Empty! Point down to reload');return;}
+  o.ammo--; buzz(o,1,o.item==='Shotgun'?220:90);
+  const shot=o.item==='Shotgun', base=ray.ray.direction.clone();
+  for(let i=0;i<(shot?8:1);i++){
+    if(shot) ray.ray.direction.copy(base).add(V().set(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.14)).normalize();
+    const h=ray.intersectObjects(head.visible?[skin,body]:[body])[0];
+    if(h) hurt((shot?9:18)*(h.object===skin?1.8:1),ray.ray.direction,h.object===skin,h.point);
+  }
+}
+
+// scoreboard
+const cv=document.createElement('canvas'); cv.width=1024; cv.height=384;
+const cx=cv.getContext('2d'), tex=new THREE.CanvasTexture(cv);
+const board=new THREE.Mesh(new THREE.PlaneGeometry(2,.75),new THREE.MeshBasicMaterial({map:tex}));
+board.position.set(0,2.45,-2.6); scene.add(board);
+let S;
+function draw(note){
+  cx.fillStyle='#111a36'; cx.fillRect(0,0,1024,384);
+  cx.textAlign='center'; cx.font='700 56px system-ui';
+  [['You',S.me,'#e8483f',40],['Rival',S.him,'#7b4dff',150]].forEach(([n,v,c,y])=>{
+    cx.fillStyle='#fff'; cx.fillText(n,120,y+55);
+    cx.fillStyle=c; cx.fillRect(240,y,Math.max(0,v)*7.4,70);
+  });
+  cx.fillStyle='#ffcc33'; cx.fillText(note,512,330); tex.needsUpdate=true;
+}
+// gore
+const drops=[], splats=[], wounds=[];
+function bleed(at,dir,n){
+  for(let i=0;i<n&&drops.length<400;i++){
+    const m=mesh(ball(.008+Math.random()*.016),0x9b0010,scene); m.position.copy(at);
+    drops.push({m,v:V().set(Math.random()-.5,Math.random()*.8,Math.random()-.5).multiplyScalar(2.2).addScaledVector(dir,1.2)});
+  }
+}
+function splat(x,z,r){
+  const m=mesh(new THREE.CircleGeometry(r,10),0x6e000a,scene,x,.004+Math.random()*.004,z);
+  m.rotation.x=-Math.PI/2; splats.push(m); if(splats.length>150) scene.remove(splats.shift());
+}
+function wound(obj,at,r){
+  const m=mesh(ball(r),0x7a0008,obj); m.position.copy(obj.worldToLocal(at.clone()));
+  wounds.push(m); if(wounds.length>40){const w=wounds.shift(); w.parent.remove(w);}
+}
+function goreStep(dt){
+  for(let i=drops.length-1;i>=0;i--){const d=drops[i];
+    d.v.y-=9.8*dt; d.m.position.addScaledVector(d.v,dt);
+    if(d.m.position.y<0){splat(d.m.position.x,d.m.position.z,.02+Math.random()*.06);scene.remove(d.m);drops.splice(i,1);}
+  }
+}
+function clearGore(){
+  drops.forEach(d=>scene.remove(d.m)); splats.forEach(m=>scene.remove(m)); wounds.forEach(m=>m.parent.remove(m));
+  drops.length=splats.length=wounds.length=0; head.visible=true;
+}
+function reset(){clearGore();S={me:100,him:100,down:0,next:2,atk:null,over:false,flash:0,knocks:0};draw('Guard up. Fight!');}
+reset();
+const wob=V(), wobV=V();
+
+function hurt(dmg,dir,isHead,at){
+  if(S.over) { bleed(at,dir,10); return; }
+  S.him-=dmg; wobV.addScaledVector(dir,Math.min(dmg,18)*.12);
+  bleed(at,dir,Math.round(8+dmg*2)); wound(isHead?head:body,at,.012+Math.min(dmg,30)*.0012);
+  S.flash=.15; skin.material.color.set(0xff7766);
+  if(S.him<=0){
+    S.him=0; S.over=true; S.end=clock.elapsedTime; S.atk=null;
+    if(isHead){ head.visible=false; head.getWorldPosition(p); bleed(p,V().set(0,1.5,0),150);
+      for(let i=0;i<14;i++){const m=mesh(box(.05,.04,.05),i%3?0x8a0a12:0xe8d8c0,scene); m.position.copy(p);
+        drops.push({m,v:V().set(Math.random()*3-1.5,Math.random()*3,Math.random()*3-1.5)});}}
+    draw('Fatality! Trigger or click to rematch');
+  } else if(dmg>11&&S.him<60&&S.knocks<2&&S.down<=0){S.knocks++;S.down=3;S.atk=null;draw('Knockdown!');}
+  else draw(dmg>9?'Brutal!':'Hit');
+}
+addEventListener('pointerdown',e=>{
+  if(e.target.id==='vr'||ren.xr.isPresenting) return;
+  if(S.over) return reset();
+  const pt=skin.getWorldPosition(V()); pt.z+=.13;
+  hurt(picked==='Revolver'?30:picked==='Shotgun'?55:picked==='Knife'?18:picked==='Knuckles'?14:8,V().set(0,0,-1),true,pt);
+});
+
+const clock=new THREE.Clock(), headPos=V(), p=V(), t=V();
+ren.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.05), time=clock.elapsedTime, vr=ren.xr.isPresenting;
+  (vr?ren.xr.getCamera(cam):cam).getWorldPosition(headPos);
+  // rival matches your height and follows you
+  const k=headPos.y>.8?headPos.y/1.6:1; opp.scale.setScalar(k);
+  const tx=headPos.x+Math.sin(time*1.3)*.2, tz=headPos.z-.85;
+  opp.position.x+=(tx-opp.position.x)*dt*1.5; opp.position.z+=(tz-opp.position.z)*dt*1.5;
+  // spring physics for hit reactions
+  wobV.addScaledVector(wob,-90*dt).multiplyScalar(Math.exp(-7*dt)); wob.addScaledVector(wobV,dt);
+  head.position.set(wob.x,1.6+wob.y*.5,wob.z); body.rotation.x=wob.z*.8; body.rotation.z=-wob.x*.8;
+  if(S.flash>0&&(S.flash-=dt)<=0) skin.material.color.set(0xd99a6c);
+  // knockdown
+  opp.rotation.x+=(((S.over&&S.him<=0)||S.down>0?-1.45:0)-opp.rotation.x)*dt*6;
+  if(S.down>0&&(S.down-=dt)<=0&&!S.over) draw('He is back up');
+
+  for(const o of gloves){
+    const down=!!(o.pad&&o.pad.buttons[4]&&o.pad.buttons[4].pressed);
+    if(down&&!o.btn){menu.visible=!menu.visible;
+      if(menu.visible){const f=cam.getWorldDirection(V()); if(vr) ren.xr.getCamera(cam).getWorldDirection(f); f.y=0; f.normalize();
+        menu.position.copy(headPos).addScaledVector(f,.7); menu.position.y-=.2; menu.lookAt(headPos.x,menu.position.y,headPos.z);}}
+    o.btn=down;
+    if((o.item==='Revolver'||o.item==='Shotgun')&&o.ammo<(o.item==='Revolver'?6:2)){
+      aim(o); if(ray.ray.direction.y<-.85){o.ammo=o.item==='Revolver'?6:2;buzz(o,.4,60);draw('Reloaded');}}
+    o.m.getWorldPosition(o.pos);
+    if(o.item==='Knife') o.w.localToWorld(o.pos.set(0,0,-.24));
+    o.vel=o.pos.distanceTo(o.prev)/dt; o.cool-=dt;
+    const knife=o.item==='Knife', gun=o.item==='Revolver'||o.item==='Shotgun';
+    if(vr&&!gun&&!menu.visible&&o.cool<=0&&o.vel>(knife?.7:1.3)&&o.vel<15){
+      const dir=o.pos.clone().sub(o.prev).normalize();
+      const onHead=head.visible&&o.pos.distanceTo(skin.getWorldPosition(p))<.23*k;
+      body.getWorldPosition(t);
+      const onBody=Math.hypot(o.pos.x-t.x,o.pos.z-t.z)<.3*k&&Math.abs(o.pos.y-t.y)<.33*k;
+      if(onHead||onBody){o.cool=.35;buzz(o,Math.min(1,o.vel/5),80);const mult=knife?6:o.item==='Knuckles'?3.5:2;
+        hurt(Math.min(22,o.vel*mult*(onHead?1.3:1)),dir,onHead,o.pos);}
+    }
+    o.prev.copy(o.pos);
+  }
+
+  // rival attacks: the glowing fist pulls back, then flies at where your head was
+  if(!S.over&&S.down<=0&&!S.atk&&(S.next-=dt)<=0)
+    S.atk={f:fists[Math.random()*2|0],t:0,aim:null};
+  for(const f of fists){
+    const rest=V().set(f.s*.18,1.42+Math.sin(time*5+f.s)*.02,.28);
+    const a=S.atk&&S.atk.f===f?S.atk:null;
+    f.m.material.emissive.set(a&&a.t<.55?0x886600:0);
+    if(!a){f.m.position.lerp(rest,Math.min(1,dt*10));continue;}
+    a.t+=dt;
+    if(a.t<.55) f.m.position.lerp(V().set(f.s*.35,1.45,.05),dt*10);
+    else{
+      if(!a.aim) a.aim=opp.worldToLocal(headPos.clone());
+      f.m.position.lerp(a.aim,Math.min(1,dt*14));
+      f.m.getWorldPosition(p);
+      const block=vr&&gloves.find(o=>o.pos.distanceTo(p)<.2);
+      if(block){buzz(block,.6,120);draw('You blocked it');S.atk=null;}
+      else if(vr&&p.distanceTo(headPos)<.17){
+        S.me-=12;gloves.forEach(o=>buzz(o,1,200));S.atk=null;
+        if(S.me<=0){S.over=true;draw('You got knocked out. Trigger to retry');}else draw('You got hit!');
+      } else if(a.t>.95){S.atk=null;if(vr)draw('Dodged!');}
+      if(!S.atk) S.next=.6+Math.random()*1.4;
+    }
+  }
+  goreStep(dt);
+  if(!vr) cam.lookAt(0,1.45,-1.2);
+  ren.render(scene,cam);
+});
+
+const btn=document.getElementById('vr'), msg=document.getElementById('msg');
+btn.onclick=async()=>{
+  try{
+    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+    await ren.xr.setSession(s);
+  }catch(e){msg.textContent='VR did not start. Open this page over https in your headset browser.';}
+};
+addEventListener('resize',()=>{if(ren.xr.isPresenting)return;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);});
+</script></body></html>
