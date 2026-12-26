@@ -31,15 +31,88 @@ for(const s of [-1,1]) for(const h of [.6,1]){
 for(let i=0;i<40;i++){const a=i/40*Math.PI*2,h=2+Math.random()*7;
   mesh(box(1.5,h,1.5),0x2f3f75,scene,Math.cos(a)*16,h/2-3,Math.sin(a)*16);}
 
+// human parts
+const UP=new THREE.Vector3(0,1,0);
+const tube=(r1,r2,color,parent)=>mesh(new THREE.CylinderGeometry(r2,r1,1,12),color,parent);
+function bone(m,a,b){const d=b.clone().sub(a); m.position.copy(a).addScaledVector(d,.5); m.scale.y=d.length(); m.quaternion.setFromUnitVectors(UP,d.normalize());}
+const at=(x,y,z)=>new THREE.Vector3(x,y,z);
+function face(h,tone,hair){
+  h.scale.set(.9,1.1,.95);
+  const cap=mesh(new THREE.SphereGeometry(.148,20,10,0,Math.PI*2,0,Math.PI*.45),hair,h,0,.008,-.012); cap.rotation.x=-.35;
+  mesh(ball(.028),tone,h,0,-.015,.14);
+  for(const s of [-1,1]){mesh(ball(.035),tone,h,s*.14,0,0);mesh(ball(.022),0xffffff,h,s*.05,.025,.122);mesh(ball(.011),0x221100,h,s*.05,.025,.142);mesh(box(.055,.012,.02),hair,h,s*.05,.06,.132);}
+  mesh(box(.065,.014,.012),0x7a2a30,h,0,-.062,.128);
+}
+function torso(parent,shirt,tone){
+  const t=mesh(new THREE.CylinderGeometry(.23,.15,.6,16),shirt,parent,0,1.13); t.scale.z=.65;
+  for(const s of [-1,1]) mesh(ball(.09),shirt,t,s*.19,.24,0);
+  mesh(new THREE.CylinderGeometry(.06,.07,.14,12),tone,parent,0,1.47);
+  mesh(new THREE.CylinderGeometry(.16,.17,.18,16),0x23283a,parent,0,.77).scale.z=.7;
+  for(const s of [-1,1]){
+    bone(tube(.085,.065,0x23283a,parent),at(s*.09,.75,0),at(s*.13,.42,.03));
+    bone(tube(.065,.045,0x23283a,parent),at(s*.13,.42,.03),at(s*.15,.06,0));
+    mesh(box(.11,.08,.24),0x111111,parent,s*.15,.04,.05);
+  }
+  return t;
+}
+function arm(parent,s,tone,shirt){return{s,up:tube(.062,.048,shirt,parent),low:tube(.048,.035,tone,parent),joint:mesh(ball(.048),tone,parent)};}
+function pose(a,fist){
+  const sh=at(a.s*.24,1.36,0), el=sh.clone().add(fist).multiplyScalar(.5); el.x+=a.s*.09; el.y-=.13;
+  bone(a.up,sh,el); bone(a.low,el,fist); a.joint.position.copy(el);
+}
+
 // opponent
 const opp=new THREE.Group(); opp.position.z=-1; scene.add(opp);
-const body=mesh(new THREE.CylinderGeometry(.24,.17,.65,16),0x3bb58f,opp,0,1.1);
-mesh(box(.36,.25,.22),0x222222,opp,0,.68);
-for(const s of [-1,1]) mesh(box(.13,.6,.14),0xd99a6c,opp,s*.1,.3);
+const body=torso(opp,0x3bb58f,0xd99a6c);
 const head=new THREE.Group(); head.position.y=1.6; opp.add(head);
-const skin=mesh(ball(.14),0xd99a6c,head);
-for(const s of [-1,1]) mesh(ball(.022),0x111111,head,s*.05,.025,.13);
-const fists=[-1,1].map(s=>({s,m:mesh(ball(.095),0x7b4dff,opp,s*.18,1.42,.28)}));
+const skin=mesh(ball(.14),0xd99a6c,head); face(head,0xd99a6c,0x2a1a10);
+const fists=[-1,1].map(s=>({s,m:mesh(ball(.085),0x7b4dff,opp,s*.18,1.42,.28),arm:arm(opp,s,0xd99a6c,0x3bb58f)}));
+
+// bystanders: peaceful until hit
+const npcs=[[-.8,-2.2,0xc0504a,0xf0c4a0,0x8a5a20],[.8,-2.2,0x4a76c0,0x8d5a3b,0x0d0a08],[1.7,0,0xd9a830,0xc68a62,0x33190a]].map(([x,z,shirt,tone,hair])=>{
+  const g=new THREE.Group(); scene.add(g);
+  const n={g,home:at(x,0,z),t:torso(g,shirt,tone),arms:[],hands:[]};
+  const h=new THREE.Group(); h.position.y=1.6; g.add(h); n.h=mesh(ball(.14),tone,h); face(h,tone,hair);
+  for(const s of [-1,1]){n.arms.push(arm(g,s,tone,shirt));n.hands.push(mesh(ball(.055),tone,g,s*.3,.82,0));}
+  n.t.userData.npc=n.h.userData.npc=n; return n;
+});
+function resetNpcs(){npcs.forEach(n=>{n.hp=50;n.angry=false;n.next=1;n.swing=-1;n.g.position.copy(n.home);n.g.rotation.set(0,0,0);});}
+function npcHurt(n,dmg,dir,point){
+  bleed(point,dir,Math.round(6+dmg)); wound(n.t.parent,point,.014);
+  if(n.hp<=0) return;
+  n.hp-=dmg;
+  if(n.hp<=0){bleed(point,dir,60);draw('Bystander down');}
+  else if(!n.angry){n.angry=true;draw('Now they are mad!');}
+}
+function playerHit(d){
+  S.me-=d; gloves.forEach(o=>buzz(o,1,200));
+  if(S.me<=0){S.me=0;S.over=true;S.end=clock.elapsedTime;S.atk=null;draw('You got knocked out. Trigger to retry');}else draw('You got hit!');
+}
+function npcStep(dt,head0,k,vr){
+  for(const n of npcs){
+    const g=n.g; g.scale.setScalar(k);
+    if(n.hp<=0){g.rotation.x+=(-1.5-g.rotation.x)*dt*6;continue;}
+    const dx=head0.x-g.position.x, dz=head0.z-g.position.z, dist=Math.hypot(dx,dz);
+    g.rotation.y=n.angry?Math.atan2(dx,dz):Math.atan2(-g.position.x,-g.position.z);
+    if(n.angry&&dist>.75){g.position.x+=dx/dist*dt*.8;g.position.z+=dz/dist*dt*.8;}
+    for(const o of npcs) if(o!==n&&o.hp>0){const ex=g.position.x-o.g.position.x,ez=g.position.z-o.g.position.z,e=Math.hypot(ex,ez);
+      if(e<.55&&e>0){g.position.x+=ex/e*dt;g.position.z+=ez/e*dt;}}
+    if(n.angry&&S.me>0&&dist<.9&&n.swing<0&&(n.next-=dt)<=0){n.swing=0;n.side=Math.random()*2|0;n.done=false;}
+    if(n.swing>=0&&(n.swing+=dt)>.9){n.swing=-1;n.next=1+Math.random()*1.5;}
+    n.hands.forEach((f,i)=>{
+      const s=i?1:-1, punching=n.swing>=0&&n.side===i;
+      let goal=n.angry?at(s*.17,1.4,.25):at(s*.31,.82,0);
+      if(punching) goal=n.swing<.5?at(s*.35,1.45,.05):g.worldToLocal(head0.clone());
+      f.position.lerp(goal,Math.min(1,dt*12)); pose(n.arms[i],f.position);
+      f.material.emissive.set(punching&&n.swing<.5?0x886600:0);
+      if(punching&&n.swing>.5&&!n.done&&vr&&S.me>0){
+        const w=f.getWorldPosition(at(0,0,0)), block=gloves.find(o=>o.pos.distanceTo(w)<.2);
+        if(block){n.done=true;buzz(block,.6,120);} else if(w.distanceTo(head0)<.17){n.done=true;playerHit(8);}
+      }
+    });
+  }
+}
+const targets=()=>[...(head.visible?[skin,body]:[body]),...npcs.flatMap(n=>[n.t,n.h])];
 
 // player gloves
 const gloves=[0,1].map(i=>{
@@ -96,7 +169,8 @@ function trigger(o){
   const shot=o.item==='Shotgun', base=ray.ray.direction.clone();
   for(let i=0;i<(shot?8:1);i++){
     if(shot) ray.ray.direction.copy(base).add(V().set(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.14)).normalize();
-    const h=ray.intersectObjects(head.visible?[skin,body]:[body])[0];
+    const h=ray.intersectObjects(targets())[0];
+    if(h&&h.object.userData.npc){npcHurt(h.object.userData.npc,shot?12:30,ray.ray.direction,h.point);continue;}
     if(h) hurt((shot?9:18)*(h.object===skin?1.8:1),ray.ray.direction,h.object===skin,h.point);
   }
 }
@@ -140,7 +214,7 @@ function goreStep(dt){
 }
 function clearGore(){
   drops.forEach(d=>scene.remove(d.m)); splats.forEach(m=>scene.remove(m)); wounds.forEach(m=>m.parent.remove(m));
-  drops.length=splats.length=wounds.length=0; head.visible=true;
+  drops.length=splats.length=wounds.length=0; head.visible=true; resetNpcs();
 }
 function reset(){clearGore();S={me:100,him:100,down:0,next:2,atk:null,over:false,flash:0,knocks:0};draw('Guard up. Fight!');}
 reset();
@@ -163,6 +237,9 @@ function hurt(dmg,dir,isHead,at){
 addEventListener('pointerdown',e=>{
   if(e.target.id==='vr'||ren.xr.isPresenting) return;
   if(S.over) return reset();
+  ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},cam);
+  const q=ray.intersectObjects(targets())[0];
+  if(q&&q.object.userData.npc) return npcHurt(q.object.userData.npc,picked==='Fists'?14:30,ray.ray.direction,q.point);
   const pt=skin.getWorldPosition(V()); pt.z+=.13;
   hurt(picked==='Revolver'?30:picked==='Shotgun'?55:picked==='Knife'?18:picked==='Knuckles'?14:8,V().set(0,0,-1),true,pt);
 });
@@ -203,6 +280,15 @@ ren.setAnimationLoop(()=>{
       if(onHead||onBody){o.cool=.35;buzz(o,Math.min(1,o.vel/5),80);const mult=knife?6:o.item==='Knuckles'?3.5:2;
         hurt(Math.min(22,o.vel*mult*(onHead?1.3:1)),dir,onHead,o.pos);}
     }
+    if(vr&&!gun&&!menu.visible&&o.cool<=0&&o.vel>(knife?.7:1.3)&&o.vel<15){
+      for(const n of npcs){
+        const head1=o.pos.distanceTo(n.h.getWorldPosition(p))<.23*k; n.t.getWorldPosition(t);
+        if(head1||(Math.hypot(o.pos.x-t.x,o.pos.z-t.z)<.27*k&&Math.abs(o.pos.y-t.y)<.32*k)){
+          o.cool=.35; buzz(o,.8,80);
+          npcHurt(n,Math.min(22,o.vel*(knife?6:o.item==='Knuckles'?3.5:2)),o.pos.clone().sub(o.prev).normalize(),o.pos.clone()); break;
+        }
+      }
+    }
     o.prev.copy(o.pos);
   }
 
@@ -223,12 +309,13 @@ ren.setAnimationLoop(()=>{
       const block=vr&&gloves.find(o=>o.pos.distanceTo(p)<.2);
       if(block){buzz(block,.6,120);draw('You blocked it');S.atk=null;}
       else if(vr&&p.distanceTo(headPos)<.17){
-        S.me-=12;gloves.forEach(o=>buzz(o,1,200));S.atk=null;
-        if(S.me<=0){S.over=true;draw('You got knocked out. Trigger to retry');}else draw('You got hit!');
+        S.atk=null; playerHit(12);
       } else if(a.t>.95){S.atk=null;if(vr)draw('Dodged!');}
       if(!S.atk) S.next=.6+Math.random()*1.4;
     }
   }
+  fists.forEach(f=>pose(f.arm,f.m.position));
+  npcStep(dt,headPos,k,vr);
   goreStep(dt);
   if(!vr) cam.lookAt(0,1.45,-1.2);
   ren.render(scene,cam);
