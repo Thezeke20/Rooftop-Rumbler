@@ -171,6 +171,7 @@ function aim(o){
   o.c.updateMatrixWorld(true); ray.ray.origin.setFromMatrixPosition(o.c.matrixWorld);
   ray.ray.direction.set(0,0,-1).transformDirection(o.c.matrixWorld);
 }
+gloves.forEach(o=>{o.laser=mesh(box(.004,.004,1.5),0xff3333,o.c,0,0,-.95);o.laser.material.emissive.set(0xff2222);o.laser.visible=false;});
 function trigger(o){
   aim(o);
   if(menu.visible){const h=ray.intersectObjects(menu.children)[0]; if(h){equip(o,h.object.name);menu.visible=false;} return;}
@@ -179,6 +180,7 @@ function trigger(o){
   if(o.ammo<=0){draw('Empty! Point down to reload');return;}
   o.ammo--; buzz(o,1,o.item==='Shotgun'?220:90);
   const shot=o.item==='Shotgun', base=ray.ray.direction.clone();
+  bang(shot); tracer(ray.ray.origin,base);
   for(let i=0;i<(shot?8:1);i++){
     if(shot) ray.ray.direction.copy(base).add(V().set(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.14)).normalize();
     const h=ray.intersectObjects(targets())[0];
@@ -190,7 +192,7 @@ function trigger(o){
 
 const me=gloves.map(()=>({up:tube(.055,.042,0x2b4c9b,scene),low:tube(.042,.03,0xd99a6c,scene),joint:mesh(ball(.042),0xd99a6c,scene)}));
 function myArms(vr,headPos){
-  const q=(vr?ren.xr.getCamera(cam):cam).getWorldDirection(V()); q.y=0; q.normalize();
+  const q=headFwd(); q.y=0; q.normalize();
   const right=V().set(-q.z,0,q.x);
   gloves.forEach((o,i)=>{
     const a=me[i], side=o.hand==='left'?-1:o.hand==='right'?1:i?1:-1;
@@ -199,6 +201,23 @@ function myArms(vr,headPos){
     const hand=o.g.getWorldPosition(V()), el=sh.clone().add(hand).multiplyScalar(.5).addScaledVector(right,side*.1); el.y-=.13;
     bone(a.up,sh,el); bone(a.low,el,hand); a.joint.position.copy(el);
   });
+}
+
+function headFwd(){
+  if(!ren.xr.isPresenting) return cam.getWorldDirection(V());
+  const e=ren.xr.getCamera(cam).matrixWorld.elements; return V().set(-e[8],-e[9],-e[10]).normalize();
+}
+// shot effects and sound
+const flashes=[]; let audio;
+function bang(big){try{
+  audio=audio||new AudioContext(); audio.resume();
+  const n=audio.sampleRate*(big?.3:.15), b=audio.createBuffer(1,n,audio.sampleRate), d=b.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3)*(big?.8:.5);
+  const src=audio.createBufferSource(); src.buffer=b; src.connect(audio.destination); src.start();
+}catch(e){}}
+function tracer(from,dir){
+  const m=mesh(box(.008,.008,4),0xffee88,scene); m.material.emissive.set(0xffcc44);
+  m.position.copy(from).addScaledVector(dir,2.2); m.lookAt(from.clone().addScaledVector(dir,9)); flashes.push({m,t:.07});
 }
 
 // scoreboard
@@ -349,7 +368,7 @@ addEventListener('pointerdown',e=>{
 const clock=new THREE.Clock(), headPos=V(), p=V(), t=V();
 ren.setAnimationLoop(()=>{
   const dt=Math.min(clock.getDelta(),.05), time=clock.elapsedTime, vr=ren.xr.isPresenting;
-  (vr?ren.xr.getCamera(cam):cam).getWorldPosition(headPos);
+  if(vr) headPos.setFromMatrixPosition(ren.xr.getCamera(cam).matrixWorld); else cam.getWorldPosition(headPos);
   // rival matches your height and follows you
   const k=headPos.y>.8?headPos.y/1.6:1; opp.scale.setScalar(k);
   const tx=headPos.x+Math.sin(time*1.3)*.2, tz=headPos.z-.85;
@@ -363,9 +382,9 @@ ren.setAnimationLoop(()=>{
   if(S.down>0&&(S.down-=dt)<=0&&!S.over) draw('He is back up');
 
   for(const o of gloves){
-    const down=!!(o.pad&&o.pad.buttons[4]&&o.pad.buttons[4].pressed);
+    const down=!!(o.pad&&[3,4,5].some(i=>o.pad.buttons[i]&&o.pad.buttons[i].pressed));
     if(down&&!o.btn){menu.visible=!menu.visible;
-      if(menu.visible){const f=cam.getWorldDirection(V()); if(vr) ren.xr.getCamera(cam).getWorldDirection(f); f.y=0; f.normalize();
+      if(menu.visible){const f=headFwd(); f.y=0; f.normalize();
         menu.position.copy(headPos).addScaledVector(f,.7); menu.position.y-=.2; menu.lookAt(headPos.x,menu.position.y,headPos.z);}}
     o.btn=down;
     if((o.item==='Revolver'||o.item==='Shotgun')&&o.ammo<(o.item==='Revolver'?6:2)){
@@ -423,6 +442,8 @@ ren.setAnimationLoop(()=>{
   fists.forEach(f=>pose(f.arm,f.m.position));
   npcStep(dt,headPos,k,vr);
   myArms(vr,headPos);
+  gloves.forEach(o=>o.laser.visible=vr&&(menu.visible||o.item==='Revolver'||o.item==='Shotgun'));
+  for(let i=flashes.length-1;i>=0;i--) if((flashes[i].t-=dt)<=0){scene.remove(flashes[i].m);flashes.splice(i,1);}
   goreStep(dt);
   if(!vr) cam.lookAt(0,1.45,-1.2);
   ren.render(scene,cam);
