@@ -14,7 +14,7 @@ const V=()=>new THREE.Vector3();
 const scene=new THREE.Scene(); scene.background=new THREE.Color(0x1d2b53);
 const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,300); cam.position.set(0,1.6,.1);
 const ren=new THREE.WebGLRenderer({antialias:true});
-ren.setSize(innerWidth,innerHeight); ren.xr.enabled=true; document.body.appendChild(ren.domElement);
+ren.setSize(innerWidth,innerHeight); ren.xr.enabled=true; ren.xr.setFramebufferScaleFactor(.9); document.body.appendChild(ren.domElement);
 scene.add(new THREE.HemisphereLight(0xdff0ff,0x776655,.8));
 const sun=new THREE.DirectionalLight(0xfff1c8,1.1); sun.position.set(4,8,-5); scene.add(sun);
 scene.background=new THREE.Color(0x87c8ff); scene.fog=new THREE.Fog(0xb8dcff,30,140);
@@ -138,24 +138,26 @@ function resetNpcs(){npcs.forEach(n=>{n.hp=50;n.angry=false;n.next=1;n.swing=-1;
 function npcHurt(n,dmg,dir,point){
   bleed(point,dir,Math.round(6+dmg)); wound(n.t.parent,point,.014);
   if(n.hp<=0) return;
-  n.hp-=dmg; n.push.addScaledVector(dir,Math.min(dmg,25)*.09); {const c=Math.cos(n.g.rotation.y), q=Math.sin(n.g.rotation.y), k=Math.min(dmg,25)*.35;
+  thud(dmg); n.hp-=dmg; n.push.addScaledVector(dir,Math.min(dmg,25)*.09); {const c=Math.cos(n.g.rotation.y), q=Math.sin(n.g.rotation.y), k=Math.min(dmg,25)*.35;
     n.leanV+=(dir.x*q+dir.z*c)*k; n.rollV-=(dir.x*c-dir.z*q)*k;
     n.hands.forEach(f=>f.userData.v.add(at((dir.x*c-dir.z*q)*k*.5,Math.random()*k*.3,(dir.x*q+dir.z*c)*k*.5)));
     if(dmg>=16&&n.hp>0){n.down=2.5;n.swing=-1;}}
   if(n.hp<=0){bleed(point,dir,40);
     ragdoll(n.g,n.look[0],n.look[1],n.look[2],dir,point.y>1.5*n.g.scale.x&&dmg>14,picked==='Knife'||picked==='Shotgun'?Math.random()*4|0:-1);
-    n.g.visible=false;draw('Bystander down');}
-  else if(!n.angry){n.angry=true;n.next=1.5;draw('Now they are mad!');say(n.h,pick(['Hey! What was that for?','You are going to regret that!','Ow! Come here!']),n.pitch);}
+    n.g.visible=false;n.respawn=20;draw('Knockouts: '+(++kos));}
+  else if(!n.angry){n.angry=true;n.next=1.5;draw('Now they are mad!');
+    for(const m of npcs) if(m!==n&&m.hp>0&&!m.angry&&m.g.position.distanceTo(n.g.position)<8){m.angry=true;m.next=2.5;say(m.h,'Leave them alone!',m.pitch);}say(n.h,pick(['Hey! What was that for?','You are going to regret that!','Ow! Come here!']),n.pitch);}
   else say(n.h,pick(['Ow!','Stop it!','My arm!']),n.pitch);
 }
 function playerHit(d){
-  S.me-=d; gloves.forEach(o=>buzz(o,1,200));
+  thud(d); S.me-=d; gloves.forEach(o=>buzz(o,1,200));
   if(S.me<=0){S.me=0;S.over=true;S.end=clock.elapsedTime;S.atk=null;draw('You got knocked out. Trigger to retry');}else draw('You got hit!');
 }
 function npcStep(dt,head0,k,vr){
   for(const n of npcs){
     const g=n.g; g.scale.setScalar(k);
-    if(n.hp<=0) continue;
+    if(n.hp<=0){ if((n.respawn-=dt)<=0){n.hp=50;n.angry=false;n.lean=n.leanV=n.roll=n.rollV=n.down=n.down_=0;n.push.set(0,0,0);
+      g.position.copy(n.home);g.rotation.set(0,0,0);g.userData.last=null;g.visible=true;} continue; }
     const dx=head0.x-g.position.x, dz=head0.z-g.position.z, dist=Math.hypot(dx,dz);
     g.rotation.y=Math.atan2(dx,dz);
     const armed=gloves.some(o=>o.item!=='Fists')&&dist<4, near=dist<2.2;
@@ -455,6 +457,15 @@ for(const n of [...GENDERS,...TONES.map((c,i)=>'tone'+i)]){
 }
 choose('');
 
+// impact sound: a low thump
+let kos=0;
+function thud(power){ if(!audio) return; try{
+  const t=audio.currentTime, o=audio.createOscillator(), g=audio.createGain();
+  o.frequency.setValueAtTime(140,t); o.frequency.exponentialRampToValueAtTime(40,t+.15);
+  g.gain.setValueAtTime(Math.min(1,.2+power*.04),t); g.gain.exponentialRampToValueAtTime(.001,t+.18);
+  o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t+.2);
+}catch(e){}}
+
 // voices and speech bubbles
 let audio; const bubbles=[];
 function hear(){try{audio=audio||new AudioContext();audio.resume();}catch(e){}}
@@ -640,7 +651,7 @@ const wob=V(), wobV=V();
 function hurt(dmg,dir,isHead,at){
   if(S.over) { bleed(at,dir,10); return; }
   if(!S.angry){S.angry=true;S.next=1.5;say(head,'Oh, you want to fight?',.7);}
-  S.him-=dmg; wobV.addScaledVector(dir,Math.min(dmg,18)*.12);
+  thud(dmg); S.him-=dmg; wobV.addScaledVector(dir,Math.min(dmg,18)*.12);
   bleed(at,dir,Math.round(8+dmg*2)); wound(isHead?head:body,at,.012+Math.min(dmg,30)*.0012);
   S.flash=.15; skin.material.color.set(0xff7766);
   if(S.him<=0){
@@ -752,6 +763,7 @@ ren.setAnimationLoop(()=>{
   for(let i=bubbles.length-1;i>=0;i--){const b=bubbles[i];b.obj.getWorldPosition(b.m.position);b.m.position.y+=.32;
     if((b.t-=dt)<=0){scene.remove(b.m);bubbles.splice(i,1);}}
   for(const q of spurts) if((q.t-=dt)>0&&q.a.parent.visible&&Math.sin(q.t*14)>0){q.a.getWorldPosition(p);addDrop(p,rnd(.4).addScaledVector(q.dir,1.8));addDrop(p,rnd(.3).addScaledVector(q.dir,1.2));}
+  if(!S.over&&S.me<100) {S.me=Math.min(100,S.me+dt*1.5);}
   goreStep(dt);
   if(!vr) cam.lookAt(0,1.45,-1.2);
   ren.render(scene,cam);
